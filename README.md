@@ -1,145 +1,148 @@
-# AWS S3 File Uploader (FastAPI)
+# AWS S3 uploading files
 
-This project provides a small FastAPI application that exposes simple APIs to manage AWS S3 buckets, folders, and files. It includes endpoints to list/create/delete buckets, create/delete folders, upload/delete/copy/move files, and a health check.
+This project is a small FastAPI application that exposes simple REST APIs to work with AWS S3. It allows you to manage buckets, folders (using prefixes), and files such as upload, delete, copy, and move operations. A basic health check endpoint is also included.
 
+---
 
-Tech stack
+## Tech stack
 - Python 3.10+
 - FastAPI
 - boto3 (AWS S3 client)
 
-Quickstart
+---
 
-1. Create and activate virtual environment
+## Quickstart
 
-```bash
+### 1. Create and activate virtual environment
+
+`bash
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-```
 
-2. Provide AWS credentials (example `.env` file or environment variables):
+### 2. Provide AWS credentials
+Set AWS credentials using environment variables or a .env file.
 
-```text
+text
+Copy code
 AWS_ACCESS_KEY_ID=YOUR_KEY
 AWS_SECRET_ACCESS_KEY=YOUR_SECRET
 AWS_REGION=ap-south-2
-```
+Make sure AWS credentials are not committed to source control.
 
-3. Run the app with Uvicorn
-
-```bash
+### 3. Run the app with Uvicorn
+bash
+Copy code
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Open the interactive docs at http://localhost:8000/docs
+Open the interactive API documentation at:
+http://localhost:8000/docs
 
 API Reference
-
-Base path: `/` (FastAPI app). S3 endpoints are under `/s3`.
+Base path: /
+S3-related APIs are available under the /s3 prefix.
 
 Health check
-- GET `/ping`
-  - Response: `{"status": "alive"}`
-  - See [app/health_check/ping.py](app/health_check/ping.py)
+GET /ping
 
-S3 endpoints (prefix `/s3`)
+Response:
 
-- GET `/s3/buckets`
-  - Description: List all buckets for the configured AWS credentials.
-  - Response: Raw AWS `list_buckets` response (JSON from boto3).
+json
+Copy code
+{
+  "status": "alive"
+}
+Implementation: app/health_check/ping.py
 
+S3 endpoints (prefix /s3)
+GET /s3/buckets
+Description: List all S3 buckets for the configured AWS credentials
 
-- POST `/s3/create-bucket`
-  - Description: Create a new S3 bucket.
-  - Body: JSON matching `CreateBucketRequest`:
+Response: Raw boto3 list_buckets response
 
-```json
+POST /s3/create-bucket
+Description: Create a new S3 bucket
+
+Body: CreateBucketRequest
+
+json
+Copy code
 {
   "bucket_name": "my-unique-bucket-name"
 }
-```
+Bucket name is validated using AWS naming rules
 
-  - Behavior: Bucket name validated (DNS rules). Returns the boto3 `create_bucket` response or raises HTTP errors when unavailable or duplicate.
+Returns the boto3 create_bucket response
 
+Errors are returned if the bucket already exists or is unavailable
 
-- DELETE `/s3/bucket/{bucket_name}`
-  - Description: Delete the named bucket.
-  - Path param: `bucket_name` (string)
-  - Notes: If bucket is not empty, returns 409 (BucketNotEmpty).
+DELETE /s3/bucket/{bucket_name}
+Description: Delete the specified bucket
 
+Path param: bucket_name
 
-- POST `/s3/create-folder`
-  - Description: Create a folder (implemented as an S3 object with a trailing `/`).
-  - Body: `CreateFolderRequest`:
+Note: If the bucket is not empty, the API returns 409 (BucketNotEmpty)
 
-```json
+POST /s3/create-folder
+Description: Create a folder inside a bucket (implemented as an object with a trailing /)
+
+Body: CreateFolderRequest
+
+json
+Copy code
 {
   "bucket_name": "my-bucket",
   "folder_name": "test_folder"
 }
-```
+DELETE /s3/delete-folder
+Description: Delete a folder by removing all objects under the given prefix
 
-- DELETE `/s3/delete-folder`
-  - Description: Delete all objects under a folder prefix.
-  - Body: same as `CreateFolderRequest`.
+Body: Same as CreateFolderRequest
 
-- POST `/s3/upload-file/{bucket_name}`
-  - Description: Upload a file to a bucket. Supports optional `folder_name` form field.
-  - Path param: `bucket_name`
-  - Form fields:
-    - `file` (multipart upload)
-    - `folder_name` (optional, string)
+POST /s3/upload-file/{bucket_name}
+Description: Upload a file to an S3 bucket
 
+Path param: bucket_name
 
-  - Response: `{"message": "File '<name>' uploaded to bucket '<bucket>'."}`
+Form fields:
 
-- DELETE `/s3/delete-file/{bucket_name}`
-  - Description: Delete a file from bucket (optionally within a folder).
-  - Query params: `file_name` (required), `folder_name` (optional)
+file (multipart upload)
 
+folder_name (optional)
 
-- POST `/s3/copy-file`
-  - Description: Copy a file inside a bucket (source and destination may include folders).
-  - Body: `CopyMoveFileRequest`:
+Response:
 
-```json
+json
+Copy code
+{
+  "message": "File '<name>' uploaded to bucket '<bucket>'."
+}
+DELETE /s3/delete-file/{bucket_name}
+Description: Delete a file from a bucket
+
+Query params:
+
+file_name (required)
+
+folder_name (optional)
+
+POST /s3/copy-file
+Description: Copy a file within the same bucket
+
+Body: CopyMoveFileRequest
+
+json
+Copy code
 {
   "bucket_name": "my-bucket",
   "file_name": "report.pdf",
   "source_folder": "inbox",
   "destination_folder": "archive"
 }
-```
+POST /s3/move-file
+Description: Move a file by copying it to the destination and deleting the source
 
-- POST `/s3/move-file`
-  - Description: Copy then delete the source file (move semantics).
-  - Body: same as `CopyMoveFileRequest`.
-
-
-Implementation notes & behavior
-- The FastAPI router is defined in [app/s3_bucket/routes/s3_route.py](app/s3_bucket/routes/s3_route.py) and uses dependency injection to obtain `s3Service`.
-- Business logic is implemented in [app/s3_bucket/services/s3_service.py](app/s3_bucket/services/s3_service.py).
-- S3 calls are made through `s3Repository` in [app/s3_bucket/repositories/s3_repository.py](app/s3_bucket/repositories/s3_repository.py) which wraps `boto3` client calls.
-- `create-folder` writes an empty object with a trailing slash to emulate folders in S3. `delete-folder` lists objects with the prefix and deletes them.
-- Errors from AWS `ClientError` are mapped to HTTP errors (404, 409, 403, 500) with clear messages.
-- The AWS client config is in [app/core/config.py](app/core/config.py). The app reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_REGION` environment variables.
-
-Security & Credentials
-- This service uses direct AWS credentials. Do NOT commit credentials to source control.
-- For local testing, you can use environment variables or a `.env` file (project uses `python-dotenv` in `app/core/config.py`).
+Body: Same as CopyMoveFileRequest
 
 
-Notes
-- Run interactive docs: http://localhost:8000/docs
-- The main FastAPI app is created in [app/main.py](app/main.py).
+For production, IAM roles are recommended instead of static keys
 
-
-Files of interest
-- [app/main.py](app/main.py)
-- [app/health_check/ping.py](app/health_check/ping.py)
-- [app/s3_bucket/routes/s3_route.py](app/s3_bucket/routes/s3_route.py)
-- [app/s3_bucket/services/s3_service.py](app/s3_bucket/services/s3_service.py)
-- [app/s3_bucket/repositories/s3_repository.py](app/s3_bucket/repositories/s3_repository.py)
-- [app/s3_bucket/schemas/s3_request_schema.py](app/s3_bucket/schemas/s3_request_schema.py)
-- [app/core/config.py](app/core/config.py)
